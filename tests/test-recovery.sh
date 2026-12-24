@@ -156,3 +156,17 @@ touch "$REBOOT_MARKER"
 if (require_fresh_boot); then exit 1; fi
 rm "$REBOOT_MARKER"
 require_fresh_boot
+
+# A password path must exist before install or rollback blocks D-Bus activation.
+pam="$test_root/pam"
+mkdir "$pam"
+if (require_password_login "$pam"); then exit 1; fi
+printf 'auth required pam_deny.so\n' > "$pam/common-auth"
+if (require_password_login "$pam"); then exit 1; fi
+printf 'auth [success=1 default=ignore] pam_unix.so\n# auth sufficient pam_fprintd.so\n' > "$pam/common-auth"
+require_password_login "$pam"
+for service in lightdm login sudo common-auth; do
+  printf '%s\n' '-auth [success=2 default=ignore] /lib/security/pam_fprintd.so timeout=10' >> "$pam/$service"
+  if (require_password_login "$pam"); then exit 1; fi
+  rm "$pam/$service"
+done

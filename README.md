@@ -140,7 +140,7 @@ installing it. Replace EXPECTED_SHA256 with the independent digest. If the
 hash differs, stop and investigate the build environment.
 
     sudo install -d -m 0700 /root/goodix-stage
-    sudo install -m 0600 dist/lenovo-e16-fingerprint-driver-app_0.1.0~beta3_amd64.deb /root/goodix-stage/app.deb
+    sudo install -m 0600 dist/lenovo-e16-fingerprint-driver-app_0.1.0~beta4_amd64.deb /root/goodix-stage/app.deb
     echo 'EXPECTED_SHA256  /root/goodix-stage/app.deb' | sudo sha256sum -c - && sudo apt install /root/goodix-stage/app.deb
 
 Use APT to remove the application after restoring Kali packages. Application
@@ -164,6 +164,17 @@ The interface provides:
 - deletion of enrolled prints;
 - sanitized diagnostic export;
 - one-click restoration of Kali packages.
+
+## Before changing or restoring the driver
+
+Keep your current session open. Run `sudo pam-auth-update`, keep **Unix
+authentication** selected and deselect **Fingerprint authentication**.
+Test your password on a second console (Ctrl+Alt+F3). This preserves access
+if the installer pauses fprintd across a reboot. The installer and rollback
+check common-auth and direct LightDM, login and sudo rules before pausing.
+Review custom PAM includes separately. The app does not change these settings.
+After a successful installation, verify the reader with `fprintd-verify`
+before opting back into fingerprint authentication. Existing prints are retained.
 
 ## Usage
 
@@ -197,6 +208,9 @@ Or launch the installed GUI and choose **Install driver**:
 ```sh
 /usr/bin/goodix-550a-gui
 ```
+
+On LightDM GTK Greeter 2.0.9 a successful scan can hide the password box
+and wait for **Enter** or **Log In** to start the session. This is normal.
 
 Enroll and verify before enabling PAM:
 
@@ -284,8 +298,8 @@ weekly job verifies upstream hashes and reports stale TOD artifacts. The install
 Build the root-owned GUI package without bundling the proprietary driver:
 
 ```sh
-./packaging/build-deb.sh 0.1.0~beta3
-(cd dist && sha256sum -c lenovo-e16-fingerprint-driver-app_0.1.0~beta3_amd64.deb.sha256)
+./packaging/build-deb.sh 0.1.0~beta4
+(cd dist && sha256sum -c lenovo-e16-fingerprint-driver-app_0.1.0~beta4_amd64.deb.sha256)
 ```
 
 The resulting package contains only this project's open-source application and

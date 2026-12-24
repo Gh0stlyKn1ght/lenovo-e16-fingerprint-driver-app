@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=${1:-0.1.0~beta3}
+VERSION=${1:-0.1.0~beta4}
 OUTPUT_DIR=${OUTPUT_DIR:-$ROOT/dist}
 PACKAGE="lenovo-e16-fingerprint-driver-app"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}

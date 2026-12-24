@@ -156,10 +156,31 @@ has_kali_time64_gusb() {
   dpkg-query -W -f='${db:Status-Status}' libgusb2a 2>/dev/null | grep -qx installed
 }
 
+# A blocked D-Bus activation can outlast the greeter's PAM conversation.
+# Check before creating the persistent guard, even for recovery operations.
+require_password_login() {
+  local dir=$1 file
+  local -a files=("$dir/common-auth")
+  for file in "$dir/lightdm" "$dir/login" "$dir/sudo"; do
+    if [[ -e $file || -L $file ]]; then files+=("$file"); fi
+  done
+  if ! awk '
+    { sub(/#.*/, "") }
+    $1 ~ /^-?auth$/ {
+      if (/(^|[[:space:]\/])pam_fprintd[.]so([[:space:]]|$)/) fingerprint=1
+      if (FILENAME==ARGV[1] && /(^|[[:space:]\/])pam_unix[.]so([[:space:]]|$)/) password=1
+    }
+    END {if (fingerprint || !password) exit 1}
+  ' "${files[@]}"; then
+    die 'Cannot safely pause fprintd. Keep this session open. In sudo pam-auth-update, keep Unix authentication enabled and deselect Fingerprint authentication. Test password login on another console before retrying. Check custom PAM rules if this persists.'
+  fi
+}
+
 # A persistent condition also blocks D-Bus reactivation after an interruption.
 SERVICE_GUARD=/etc/systemd/system/fprintd.service.d/99-goodix-install.conf
 pause_fprintd() {
   local temp state
+  require_password_login /etc/pam.d
   install -d -m 0755 "${SERVICE_GUARD%/*}"
   temp=$(mktemp "${SERVICE_GUARD%/*}/.goodix.XXXXXX")
   printf '[Unit]\nConditionPathExists=!%s\n' "$SERVICE_GUARD" > "$temp"

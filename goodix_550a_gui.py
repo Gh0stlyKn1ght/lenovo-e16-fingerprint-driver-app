@@ -290,7 +290,7 @@ class GoodixWindow(Gtk.ApplicationWindow):
         if not self.confirm(
             "Install or repair the Goodix driver?",
             "Verified Lenovo and Canonical packages will be installed or reinstalled. "
-            "Administrator authorization is required. Package scripts may refresh PAM settings.",
+            "First disable fingerprint login with sudo pam-auth-update and test your password.",
         ):
             return
         self.run_command(
@@ -305,7 +305,7 @@ class GoodixWindow(Gtk.ApplicationWindow):
         if not self.confirm(
             "Restore Kali fingerprint packages?",
             "The proprietary driver and TOD stack will be removed. Enrolled prints "
-            "are retained but may be unavailable until the driver is reinstalled.",
+            "are retained. First disable fingerprint login with sudo pam-auth-update and test your password.",
             destructive=True,
         ):
             return

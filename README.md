@@ -128,22 +128,23 @@ Launch it from the repository for development or inspection:
 ./goodix-550a-gui
 ```
 
-Use one installation method. If APT owns the helpers, update the Debian
-package through APT. For a source-only installation, add the root-owned
-application to the menu with the following command:
+The checkout disables administrator actions. Use the Debian package for
+installation, repair and recovery. Never authorize a script from a writable
+checkout. Build as an ordinary user using the packaging instructions below.
+Obtain the expected SHA-256 independently from the successful GitHub Actions
+build on the trusted main commit. A checksum beside the download alone cannot
+establish authenticity.
 
-```sh
-sudo ./install-desktop.sh
-```
+Stage a copy in a private root directory and check that exact copy before
+installing it. Replace EXPECTED_SHA256 with the independent digest. If the
+hash differs, stop and investigate the build environment.
 
-This copies the GUI and privileged helpers to `/usr/libexec/goodix-550a` and
-creates `/usr/local/bin/goodix-550a-gui`. PolicyKit therefore executes
-root-owned files instead of scripts in a writable Git checkout. The initial
-source installation remains a trust boundary: inspect the checkout immediately
-before authorizing it and never install from a shared writable directory.
+    sudo install -d -m 0700 /root/goodix-stage
+    sudo install -m 0600 dist/lenovo-e16-fingerprint-driver-app_0.1.0~beta3_amd64.deb /root/goodix-stage/app.deb
+    echo 'EXPECTED_SHA256  /root/goodix-stage/app.deb' | sudo sha256sum -c - && sudo apt install /root/goodix-stage/app.deb
 
-Remove the installed application with `sudo ./install-desktop.sh --remove`.
-This does not remove the driver or enrolled fingerprints.
+Use APT to remove the application after restoring Kali packages. Application
+removal alone leaves the driver and fingerprints in place.
 
 The GUI uses the existing audited scripts for privileged operations. A normal
 PolicyKit authorization dialog appears when installing or restoring packages.
@@ -182,19 +183,19 @@ Inspect the system without changing it:
 Download, verify, and simulate the transaction:
 
 ```sh
-sudo ./install.sh --dry-run
+./install.sh --dry-run
 ```
 
 Install after reviewing the dry run:
 
 ```sh
-sudo ./install.sh
+sudo /usr/libexec/goodix-550a/install.sh
 ```
 
-Or launch the GUI and choose **Install driver**:
+Or launch the installed GUI and choose **Install driver**:
 
 ```sh
-./goodix-550a-gui
+/usr/bin/goodix-550a-gui
 ```
 
 Enroll and verify before enabling PAM:
@@ -209,7 +210,7 @@ Restore distribution packages:
 
 ```sh
 ./uninstall.sh --dry-run
-sudo ./uninstall.sh
+sudo /usr/libexec/goodix-550a/uninstall.sh
 ```
 
 Restoration retains fingerprints. The legacy `--keep-fingerprints` flag still works. To remove
@@ -219,7 +220,7 @@ working, before restoration. Other users must manage their own records.
 Repair an existing installation that stalls during enrollment:
 
 ```sh
-sudo ./repair-power.sh
+sudo /usr/libexec/goodix-550a/repair-power.sh
 ```
 
 Create a sanitized support report (service logs are omitted by default):
@@ -245,12 +246,21 @@ Driver readiness requires USB `27c6:550a` and exactly one reader reported by
 fprintd as **Goodix Fingerprint Sensor 550A**. Disconnect other readers before
 enrollment, verification or reset.
 
+Upgrading a legacy USB rule requires one reboot to revoke existing raw sensor
+handles. After the reboot, rerun the installed installer to verify and resume
+the driver. The application never reboots the computer automatically.
+
+The installer pauses fprintd with a persistent systemd condition. If a
+transaction fails, use password login and retry the installed helper or
+restore Kali packages. Unsafe legacy entries move to private
+.goodix-quarantine-* directories beside libfprint-2 for administrator review.
+Additional TOD modules require manual review.
+
 Always retain working password access. If a graphical session fails, recovery
 can be run from a TTY:
 
 ```sh
-cd lenovo-e16-fingerprint-driver-app
-sudo ./uninstall.sh
+sudo /usr/libexec/goodix-550a/uninstall.sh
 ```
 
 ## Testing
@@ -274,8 +284,8 @@ weekly job verifies upstream hashes and reports stale TOD artifacts. The install
 Build the root-owned GUI package without bundling the proprietary driver:
 
 ```sh
-./packaging/build-deb.sh 0.1.0~beta2
-(cd dist && sha256sum -c lenovo-e16-fingerprint-driver-app_0.1.0~beta2_amd64.deb.sha256)
+./packaging/build-deb.sh 0.1.0~beta3
+(cd dist && sha256sum -c lenovo-e16-fingerprint-driver-app_0.1.0~beta3_amd64.deb.sha256)
 ```
 
 The resulting package contains only this project's open-source application and

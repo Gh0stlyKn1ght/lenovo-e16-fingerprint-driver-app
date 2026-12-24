@@ -5,12 +5,13 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 test_root=$(mktemp -d /tmp/goodix-550a-recovery-test.XXXXXX)
 trap 'rm -rf -- "$test_root"' EXIT
 
-# shellcheck disable=SC2034
-GOODIX_PIN_FILE="$test_root/preferences/goodix-550a-kali"
-# shellcheck disable=SC2034
-GOODIX_STATE_DIR="$test_root/state"
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
+# shellcheck disable=SC2034
+PIN_FILE="$test_root/preferences/goodix-550a-kali"
+# shellcheck disable=SC2034
+STATE_DIR="$test_root/state"
+
 
 write_pin_file '1:core-test' '1:tod-test' 'driver-test'
 test "$(stat -c '%a' "$PIN_FILE")" = 644
@@ -56,6 +57,11 @@ grep -q "trap 'installation_failed 143' TERM HUP" "$ROOT/install.sh"
 
 # shellcheck source=uninstall.sh
 . "$ROOT/uninstall.sh"
+# shellcheck disable=SC2034
+PIN_FILE="$test_root/preferences/goodix-550a-kali"
+# shellcheck disable=SC2034
+STATE_DIR="$test_root/state"
+
 check_restore_plan <<< 'Remv libfprint-2-tod1:amd64 [test]'
 for unexpected in fprintd libpam-fprintd lenovo-e16-fingerprint-driver-app; do
   if check_restore_plan <<< "Remv $unexpected [test]"; then exit 1; fi
@@ -68,6 +74,10 @@ run_case() (
   local scenario=$1 log="$test_root/$1.log"
   shift
   require_root() { :; }
+  lock_transaction() { :; }
+  prepare_state() { :; }
+  pause_fprintd() { :; }
+  resume_fprintd() { :; }
   require_command() { :; }
   is_supported_os() { return 0; }
   apt-mark() { printf 'mark %s\n' "$*" >> "$log"; }
@@ -112,3 +122,37 @@ if grep -q '^apt -y ' "$test_root/changed.log"; then exit 1; fi
 test "$interrupted_status" -eq 100
 test "$(grep -c '^mark hold ' "$test_root/interrupted.log")" -eq 3
 if grep -q '^rm ' "$test_root/interrupted.log"; then exit 1; fi
+
+# Download failures must never publish partial files or overwrite a good copy.
+download="$test_root/download"
+printf original > "$download"
+for failure in oversized truncated wrong_hash; do
+  (
+    bounded_download() {
+      case "$failure" in
+        oversized) printf excess > "$2"; return 63 ;;
+        truncated) printf x > "$2" ;;
+        wrong_hash) printf bad > "$2" ;;
+      esac
+    }
+    download_verified fixture "$download" "$(printf abc | sha256sum | cut -d' ' -f1)" 3
+  ) && exit 1
+  test ! -e "$download.part"
+  test "$(< "$download")" = original
+done
+
+
+# Publishing replaces the leaf without modifying its old target.
+echo unchanged > "$test_root/canary"
+ln -s "$test_root/canary" "$test_root/state-file"
+echo replacement > "$test_root/bytes"
+publish_state "$test_root/bytes" "$test_root/state-file"
+test "$(< "$test_root/canary")" = unchanged
+test ! -L "$test_root/state-file"
+cmp "$test_root/bytes" "$test_root/state-file"
+
+REBOOT_MARKER="$test_root/reboot-required"
+touch "$REBOOT_MARKER"
+if (require_fresh_boot); then exit 1; fi
+rm "$REBOOT_MARKER"
+require_fresh_boot

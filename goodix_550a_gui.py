@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from gui_backend import USB_ID, collect_state, current_user, state_summary  # noqa: E402
 
+INSTALLED_ROOT = Path("/usr/libexec/goodix-550a")
+
 FINGERS = (
     ("Right index", "right-index-finger"),
     ("Left index", "left-index-finger"),
@@ -129,6 +131,9 @@ class GoodixWindow(Gtk.ApplicationWindow):
         log_frame.add(scroll)
         outer.pack_start(log_frame, True, True, 0)
 
+        if ROOT != INSTALLED_ROOT:
+            for button in (self.install_button, self.rollback_button):
+                button.set_tooltip_text("Install the verified Debian package for administrator actions.")
         note = Gtk.Label(
             label="Keep password access available. Fingerprint login is configured separately.",
             xalign=0,
@@ -195,8 +200,8 @@ class GoodixWindow(Gtk.ApplicationWindow):
         ready = bool(state and state.ready)
         present = bool(state and state.reader_present)
         installed = bool(state and (state.driver_installed or state.tod_installed))
-        self.install_button.set_sensitive(not self.busy and present)
-        self.rollback_button.set_sensitive(not self.busy and installed)
+        self.install_button.set_sensitive(ROOT == INSTALLED_ROOT and not self.busy and present)
+        self.rollback_button.set_sensitive(ROOT == INSTALLED_ROOT and not self.busy and installed)
         self.enroll_button.set_sensitive(not self.busy and ready)
         self.verify_button.set_sensitive(not self.busy and ready)
         self.reset_button.set_sensitive(not self.busy and ready)
@@ -280,6 +285,8 @@ class GoodixWindow(Gtk.ApplicationWindow):
         return False
 
     def on_install(self, *_args) -> None:
+        if ROOT != INSTALLED_ROOT:
+            return
         if not self.confirm(
             "Install or repair the Goodix driver?",
             "Verified Lenovo and Canonical packages will be installed or reinstalled. "
@@ -287,12 +294,14 @@ class GoodixWindow(Gtk.ApplicationWindow):
         ):
             return
         self.run_command(
-            ["pkexec", str(ROOT / "install.sh"), "--yes"],
+            ["/usr/bin/pkexec", str(INSTALLED_ROOT / "install.sh"), "--yes"],
             "Installing and checking the driver…",
             "Driver installation completed",
         )
 
     def on_rollback(self, *_args) -> None:
+        if ROOT != INSTALLED_ROOT:
+            return
         if not self.confirm(
             "Restore Kali fingerprint packages?",
             "The proprietary driver and TOD stack will be removed. Enrolled prints "
@@ -301,7 +310,7 @@ class GoodixWindow(Gtk.ApplicationWindow):
         ):
             return
         self.run_command(
-            ["pkexec", str(ROOT / "uninstall.sh")],
+            ["/usr/bin/pkexec", str(INSTALLED_ROOT / "uninstall.sh")],
             "Restoring Kali packages…",
             "Kali packages restored",
         )

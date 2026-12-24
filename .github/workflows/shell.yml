@@ -17,6 +17,10 @@ jobs:
         run: ./tests/test-static.sh
       - name: Build and inspect Debian package
         run: ./tests/test-package.sh
+      - name: Record application package SHA-256
+        run: |
+          ./packaging/build-deb.sh
+          cat dist/*.sha256
       - name: Exercise recovery safeguards
         run: ./tests/test-recovery.sh
       - name: ShellCheck

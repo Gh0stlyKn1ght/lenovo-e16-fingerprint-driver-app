@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=${1:-0.1.0~beta2}
+VERSION=${1:-0.1.0~beta3}
 OUTPUT_DIR=${OUTPUT_DIR:-$ROOT/dist}
 PACKAGE="lenovo-e16-fingerprint-driver-app"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
@@ -34,7 +34,7 @@ install -m 0755 \
   "$ROOT/goodix-550a-gui" "$ROOT/goodix_550a_gui.py" \
   "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/repair-power.sh" \
   "$ROOT/diagnose.sh" "$ROOT/preflight.sh" "$app/"
-install -m 0644 "$ROOT/lib/common.sh" "$ROOT/lib/gui_backend.py" "$app/lib/"
+install -m 0644 "$ROOT/lib/common.sh" "$ROOT/lib/gui_backend.py" "$ROOT/lib/driver_guard.py" "$app/lib/"
 install -m 0644 "$ROOT/manifests/releases.conf" "$app/manifests/"
 install -m 0644 \
   "$ROOT/README.md" "$ROOT/SECURITY.md" "$ROOT/LICENSE" \
@@ -54,7 +54,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: Gh0stlyKn1ght <26194374+Gh0stlyKn1ght@users.noreply.github.com>
-Depends: python3, python3-gi, gir1.2-gtk-3.0, libglib2.0-bin, pkexec, fprintd, curl, unzip, binutils
+Depends: python3, python3-gi, gir1.2-gtk-3.0, libglib2.0-bin, pkexec, fprintd, acl, curl, unzip, binutils
 Homepage: https://github.com/Gh0stlyKn1ght/lenovo-e16-fingerprint-driver-app
 Description: Kali setup utility for the Goodix 27c6:550a reader
  Installs a root-owned GTK utility and verified installer helpers. The
@@ -65,6 +65,6 @@ EOF
 find "$stage" -type d -exec chmod 0755 {} +
 mkdir -p "$OUTPUT_DIR"
 output="$OUTPUT_DIR/${PACKAGE}_${VERSION}_amd64.deb"
-dpkg-deb --root-owner-group --build "$stage" "$output" >/dev/null
+dpkg-deb -Znone --root-owner-group --build "$stage" "$output" >/dev/null
 (cd "$OUTPUT_DIR" && sha256sum "${output##*/}") > "$output.sha256"
 printf '%s\n' "$output"

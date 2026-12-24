@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=${1:-0.1.0~beta1}
+VERSION=${1:-0.1.0~beta2}
 OUTPUT_DIR=${OUTPUT_DIR:-$ROOT/dist}
 PACKAGE="lenovo-e16-fingerprint-driver-app"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
@@ -66,5 +66,5 @@ find "$stage" -type d -exec chmod 0755 {} +
 mkdir -p "$OUTPUT_DIR"
 output="$OUTPUT_DIR/${PACKAGE}_${VERSION}_amd64.deb"
 dpkg-deb --root-owner-group --build "$stage" "$output" >/dev/null
-sha256sum "$output" > "$output.sha256"
+(cd "$OUTPUT_DIR" && sha256sum "${output##*/}") > "$output.sha256"
 printf '%s\n' "$output"

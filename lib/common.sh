@@ -60,8 +60,7 @@ write_pin_file() {
   [ ! -L "$PIN_FILE" ] || die "APT pin must not be a symbolic link: $PIN_FILE"
   install -d -m 0755 "$pin_dir"
   pin_temp=$(mktemp "$pin_dir/.${PROJECT_NAME}.XXXXXX")
-  if ! {
-    cat > "$pin_temp" <<EOF
+  if ! cat > "$pin_temp" <<EOF
 Package: libfprint-2-2
 Pin: version $libfprint_version
 Pin-Priority: 1001
@@ -74,9 +73,11 @@ Package: libfprint-2-tod1-goodix
 Pin: version $driver_version
 Pin-Priority: 1001
 EOF
-    chmod 0644 "$pin_temp"
-    mv -fT -- "$pin_temp" "$PIN_FILE"
-  }; then
+  then
+    rm -f -- "$pin_temp"
+    return 1
+  fi
+  if ! chmod 0644 "$pin_temp" || ! mv -fT -- "$pin_temp" "$PIN_FILE"; then
     rm -f -- "$pin_temp"
     return 1
   fi
@@ -95,34 +96,8 @@ hold_installed_managed_packages() {
 }
 
 fprint_device_available() {
-  local output
-  output=$(timeout 15 gdbus call --system \
-    --dest net.reactivated.Fprint \
-    --object-path /net/reactivated/Fprint/Manager \
-    --method net.reactivated.Fprint.Manager.GetDevices 2>/dev/null) || return 1
-  grep -q "objectpath '" <<< "$output" || return 1
-  printf '%s\n' "$output"
-}
-
-_clear_fingerprint_data_directory() {
-  local data_dir=$1
-  [ ! -L "$data_dir" ] \
-    || die "Fingerprint data path must not be a symbolic link: $data_dir"
-  [ -d "$data_dir" ] || return 0
-  find "$data_dir" -xdev -mindepth 1 -delete
-}
-
-clear_fingerprint_data() {
-  _clear_fingerprint_data_directory /var/lib/fprint
-}
-
-clear_fingerprint_test_data() {
-  local data_dir=$1
-  case "$data_dir" in
-    /tmp/goodix-550a-recovery-test.*/*) ;;
-    *) die 'Test fingerprint data directory is outside the isolated test root.' ;;
-  esac
-  _clear_fingerprint_data_directory "$data_dir"
+  # Use the same strict device identity check as the desktop application.
+  python3 -I "$1/lib/gui_backend.py" --check-device
 }
 
 installed_version() {

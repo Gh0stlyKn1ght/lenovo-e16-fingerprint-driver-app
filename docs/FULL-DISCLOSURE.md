@@ -91,11 +91,10 @@ encrypted before enrollment. The application documents but does not enforce
 this requirement. Without encryption, an offline attacker may recover current
 templates or remnants of deleted data.
 
-Default uninstall asks `fprintd` to delete enrolled records while the working
-driver is present, stops the service, and removes every entry in its local
-template store. `--keep-fingerprints` is an explicit opt-out. Filesystem
-deletion is not guaranteed forensic erasure, particularly on SSDs, snapshots,
-backups, or unencrypted media.
+Rollback retains enrolled fingerprints. Removing the driver does not erase
+biometric data. To request deletion for your account, use **Reset enrolled
+prints** before restoring Kali packages. A successful client command cannot
+guarantee forensic erasure from hardware, snapshots, SSDs or backups.
 
 ## Recovery and failure limits
 
@@ -106,8 +105,9 @@ failure, forced termination, or APT/dpkg defects can still leave authentication
 packages partially configured. Always retain password access and a bootable
 recovery environment.
 
-Uninstall deletes biometric templates before package restoration by default.
-That deletion is irreversible even if the later package transaction fails.
+The application checks a simulated APT plan before changing holds. APT
+resolves the transaction again at execution time. Keep other package managers
+closed until restoration completes. Package scripts may update PAM settings.
 
 ## Testing limits
 

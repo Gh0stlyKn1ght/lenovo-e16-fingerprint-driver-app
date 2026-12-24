@@ -72,6 +72,9 @@ class BackendTests(unittest.TestCase):
 
     def test_device_available_uses_manager_device_enumeration(self):
         def runner(command, **_kwargs):
+            if command[-1] == "name":
+                self.assertIn("/net/reactivated/Fprint/Device/0", command)
+                return subprocess.CompletedProcess(command, 0, "(<'Goodix Fingerprint Sensor 550A'>,)", "")
             return subprocess.CompletedProcess(
                 command, 0, "([objectpath '/net/reactivated/Fprint/Device/0'],)", ""
             )
@@ -81,6 +84,28 @@ class BackendTests(unittest.TestCase):
     def test_device_available_rejects_empty_device_list(self):
         def runner(command, **_kwargs):
             return subprocess.CompletedProcess(command, 0, "(@ao [],)", "")
+
+        self.assertFalse(device_available(runner))
+
+    def test_wrong_model_is_rejected(self):
+        def runner(command, **_kwargs):
+            result = ("(<'Other reader'>,)" if command[-1] == "name"
+                      else "([objectpath '/net/reactivated/Fprint/Device/7'],)")
+            return subprocess.CompletedProcess(command, 0, result, "")
+
+        self.assertFalse(device_available(runner))
+
+    def test_multiple_readers_are_rejected(self):
+        def runner(command, **_kwargs):
+            self.assertEqual(command[-1], "net.reactivated.Fprint.Manager.GetDevices")
+            result = "([objectpath '/net/reactivated/Fprint/Device/0', '/net/reactivated/Fprint/Device/1'],)"
+            return subprocess.CompletedProcess(command, 0, result, "")
+
+        self.assertFalse(device_available(runner))
+
+    def test_unresponsive_reader_is_rejected(self):
+        def runner(command, **_kwargs):
+            raise subprocess.TimeoutExpired(command, 5)
 
         self.assertFalse(device_available(runner))
 

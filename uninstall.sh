@@ -6,108 +6,83 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
 
-pin_backup=''
-keep_fingerprints=0
-
-delete_enrolled_fingerprints() {
-  local account _ uid
-  info 'Deleting enrolled fingerprint templates before removing the driver.'
-  if command -v fprintd-delete >/dev/null 2>&1; then
-    while IFS=: read -r account _ uid _; do
-      [[ "$uid" =~ ^[0-9]+$ ]] || continue
-      if (( uid == 0 || (uid >= 1000 && uid < 65534) )); then
-        timeout 15 fprintd-delete "$account" >/dev/null 2>&1 || true
-      fi
-    done < <(getent passwd)
-  else
-    warn 'fprintd-delete is unavailable; clearing the local template store directly.'
-  fi
-  systemctl stop fprintd.service >/dev/null \
-    || die 'Could not stop fprintd before clearing its template store.'
-  clear_fingerprint_data
-}
-
 restore_previous_holds() {
+  local package
   [ -f "$STATE_DIR/holds-before.txt" ] || return 0
   while IFS= read -r package; do
-    [ -n "$package" ] || continue
-    if dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
-      apt-mark hold "$package" >/dev/null || warn "Could not restore hold for $package."
+    case "$package" in
+      libfprint-2-2|libfprint-2-tod1|libfprint-2-tod1-goodix) ;;
+      *) continue ;;
+    esac
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then
+      apt-mark hold "$package" >/dev/null
     fi
   done < "$STATE_DIR/holds-before.txt"
 }
 
-restore_pin() {
-  [ -n "$pin_backup" ] || return 0
-  install -d -o root -g root -m 0755 "$(dirname -- "$PIN_FILE")"
-  install -o root -g root -m 0644 "$pin_backup" "$PIN_FILE" \
-    || warn "Could not restore APT pin $PIN_FILE."
-}
-
 rollback_on_error() {
   local status=$1
-  trap - ERR INT TERM HUP
-  warn 'Restoration failed; restoring package upgrade protections.'
-  restore_pin
+  trap - EXIT INT TERM HUP
+  warn 'Restoration interrupted. Retaining the pin and protecting remaining packages.'
   hold_installed_managed_packages
-  restore_previous_holds
   exit "$status"
 }
 
+check_restore_plan() {
+  local action package rest
+  while read -r action package rest; do
+    case "$action" in
+      Remv|Purg)
+        case "${package%:amd64}" in
+          libfprint-2-tod1|libfprint-2-tod1-goodix) ;;
+          *) warn "Refusing unexpected removal of $package $rest"; return 1 ;;
+        esac ;;
+    esac
+  done
+}
+
 main() {
-  pin_backup=''
-  keep_fingerprints=0
+  local dry_run=0 plan
+  local -a transaction=(install libfprint-2-2/kali-rolling fprintd libpam-fprintd
+    libfprint-2-tod1-goodix- libfprint-2-tod1-)
   case "${1:-}" in
-    '') ;;
-    --keep-fingerprints) keep_fingerprints=1 ;;
-    -h|--help)
-      printf 'Usage: sudo %s [--keep-fingerprints]\n' "$0"
-      return 0 ;;
-    *)
-      printf 'Usage: sudo %s [--keep-fingerprints]\n' "$0" >&2
-      return 2 ;;
+    ''|--keep-fingerprints) ;;
+    --dry-run) dry_run=1 ;;
+    -h|--help) printf 'Usage: %s [--dry-run|--keep-fingerprints]\n' "$0"; return 0 ;;
+    *) die 'Unknown option. See --help.' ;;
   esac
-  [ "$#" -le 1 ] || { printf 'Too many arguments.\n' >&2; return 2; }
-
-  require_root
-  require_command apt-get
-  require_command apt-mark
-  require_command find
-  require_command getent
-  require_command systemctl
-  require_command timeout
-
-  if [ -f "$PIN_FILE" ]; then
-    pin_backup=$(mktemp /tmp/goodix-550a-pin.XXXXXX)
-    cp -- "$PIN_FILE" "$pin_backup"
+  [ "$#" -le 1 ] || die 'Too many arguments.'
+  if [ "$dry_run" -eq 0 ]; then require_root; fi
+  is_supported_os || die 'Restoration requires Kali Linux.'
+  for command in apt-get apt-mark udevadm systemctl; do require_command "$command"; done
+  export LC_ALL=C
+  # Resolve the Kali replacement while the foreign version is still pinned.
+  plan=$(apt-get -s "${transaction[@]}")
+  printf '%s\n' "$plan"
+  check_restore_plan <<< "$plan"
+  if [ "$dry_run" -eq 1 ]; then
+    info 'Restore simulation passed. No changes were made.'
+    return 0
   fi
-  trap '[ -z "$pin_backup" ] || rm -f -- "$pin_backup"' EXIT
-  trap 'rollback_on_error $?' ERR
-  trap 'rollback_on_error 130' INT
-  trap 'rollback_on_error 143' TERM HUP
-  if [ "$keep_fingerprints" -eq 1 ]; then
-    warn 'Retaining enrolled fingerprint templates by explicit request.'
-  else
-    delete_enrolled_fingerprints
-  fi
-  info 'Removing the proprietary Goodix TOD package and APT pin.'
-  apt-mark unhold "${MANAGED_PACKAGES[@]}" >/dev/null || true
-  apt-get remove -y libfprint-2-tod1-goodix libfprint-2-tod1
-  rm -f "$PIN_FILE"
-  rm -f /etc/udev/rules.d/99-goodix-550a-kali.rules
-  apt-get install -y --reinstall libfprint-2-2 fprintd libpam-fprintd
+
+  trap 'rollback_on_error $?' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  apt-mark unhold "${MANAGED_PACKAGES[@]}" >/dev/null
+  # Holds affect dependency resolution. Check the unheld plan too.
+  plan=$(apt-get -s "${transaction[@]}")
+  check_restore_plan <<< "$plan"
+  apt-get -y "${transaction[@]}"
   restore_previous_holds
+  rm -f "$PIN_FILE"
+  trap - EXIT INT TERM HUP
   rm -f "$STATE_DIR/holds-before.txt" "$STATE_DIR/preferences.backup"
-  trap - ERR INT TERM HUP
+  rm -f /etc/udev/rules.d/99-goodix-550a-kali.rules
   udevadm control --reload-rules
   udevadm trigger --action=change --subsystem-match=usb \
     --attr-match=idVendor=27c6 --attr-match=idProduct=550a || true
-  systemctl restart fprintd.service || true
-  if [ "$keep_fingerprints" -eq 1 ]; then
-    info 'Distribution libfprint restored. Enrolled prints were retained.'
-  else
-    info 'Distribution libfprint restored. Enrolled prints were deleted.'
-  fi
+  systemctl restart fprintd.service || warn 'Could not restart fprintd.'
+  info 'Kali packages restored. No fingerprint deletion was requested.'
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -30,6 +30,7 @@ if has_kali_time64_gusb; then
   printf '%-28s %s\n' 'Kali libgusb ABI' 'libgusb2a (metadata rewrite required)'
 else
   printf '%-28s %s\n' 'Kali libgusb ABI' 'libgusb2a not installed'
+  status=1
 fi
 
 if [ "$status" -ne 0 ]; then

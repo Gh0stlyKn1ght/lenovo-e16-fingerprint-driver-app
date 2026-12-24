@@ -35,3 +35,14 @@ second_hash=$(sha256sum "$output_dir/rebuilt/$(basename "$package")" | cut -d' '
   printf 'Package build is not reproducible.\n' >&2
   exit 1
 }
+
+# Verify the shipped helpers and manifest, even if an older build exists in dist.
+dpkg-deb -x "$package" "$output_dir/extracted"
+app="$output_dir/extracted/usr/libexec/goodix-550a"
+for file in install.sh uninstall.sh lib/common.sh lib/gui_backend.py goodix_550a_gui.py manifests/releases.conf; do
+  cmp "$ROOT/$file" "$app/$file"
+done
+# A checksum must remain valid when the pair moves to another machine.
+mkdir "$output_dir/moved"
+mv "$package" "$package.sha256" "$output_dir/moved/"
+(cd "$output_dir/moved" && sha256sum -c "${package##*/}.sha256" >/dev/null)

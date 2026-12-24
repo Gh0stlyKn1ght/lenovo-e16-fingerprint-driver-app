@@ -46,96 +46,69 @@ test "$pin_line" -lt "$apt_line" || {
 }
 grep -q "trap 'installation_failed 130' INT" "$ROOT/install.sh"
 grep -q "trap 'installation_failed 143' TERM HUP" "$ROOT/install.sh"
-grep -q "trap 'rollback_on_error 130' INT" "$ROOT/uninstall.sh"
-grep -q "trap 'rollback_on_error 143' TERM HUP" "$ROOT/uninstall.sh"
-delete_line=$(grep -n '^    delete_enrolled_fingerprints$' "$ROOT/uninstall.sh" | cut -d: -f1)
-remove_line=$(grep -n '^[[:space:]]*apt-get remove -y' "$ROOT/uninstall.sh" | cut -d: -f1)
-test "$delete_line" -lt "$remove_line" || {
-  printf 'Fingerprints must be deleted before the working driver is removed.\n' >&2
-  exit 1
-}
 
-fingerprint_store="$test_root/fprint"
-mkdir -p "$fingerprint_store/device/user"
-printf 'sensitive-template\n' > "$fingerprint_store/device/user/template"
-clear_fingerprint_test_data "$fingerprint_store"
-test -d "$fingerprint_store"
-test -z "$(find "$fingerprint_store" -mindepth 1 -print -quit)"
+# A failed write must leave an existing pin intact, even under an if condition.
+(
+  cat() { printf 'truncated'; return 1; }
+  if write_pin_file broken broken broken; then exit 1; fi
+  grep -qx 'Pin: version 1:core-test' "$PIN_FILE"
+)
 
-# Source the executable without running it, then exercise both complete control
-# flows with every privileged mutation replaced by an in-memory test double.
 # shellcheck source=uninstall.sh
 . "$ROOT/uninstall.sh"
+check_restore_plan <<< 'Remv libfprint-2-tod1:amd64 [test]'
+for unexpected in fprintd libpam-fprintd lenovo-e16-fingerprint-driver-app; do
+  if check_restore_plan <<< "Remv $unexpected [test]"; then exit 1; fi
+done
 
-run_uninstall_case() (
-  local operation_log=$1
+# Run with errexit enabled even for negative tests. An if around main
+# would silently disable errexit inside every command under test.
+run_case() (
+  set -e
+  local scenario=$1 log="$test_root/$1.log"
   shift
   require_root() { :; }
   require_command() { :; }
-  delete_enrolled_fingerprints() { printf '%s\n' delete-fingerprints >> "$operation_log"; }
-  apt-mark() { printf 'apt-mark %s\n' "$*" >> "$operation_log"; }
-  apt-get() { printf 'apt-get %s\n' "$*" >> "$operation_log"; }
-  rm() { printf 'rm %s\n' "$*" >> "$operation_log"; }
-  udevadm() { printf 'udevadm %s\n' "$*" >> "$operation_log"; }
-  systemctl() { printf 'systemctl %s\n' "$*" >> "$operation_log"; }
-  restore_previous_holds() { printf '%s\n' restore-holds >> "$operation_log"; }
+  is_supported_os() { return 0; }
+  apt-mark() { printf 'mark %s\n' "$*" >> "$log"; }
+  apt-get() {
+    printf 'apt %s\n' "$*" >> "$log"
+    if [ "$1" = -s ]; then
+      if [ "$scenario" = unsafe ]; then echo 'Remv fprintd'; fi
+      if [ "$scenario" = changed ] && grep -q '^mark unhold ' "$log"; then
+        echo 'Remv lenovo-e16-fingerprint-driver-app'
+      fi
+      echo 'Remv libfprint-2-tod1'
+    elif [ "$scenario" = interrupted ]; then
+      return 100
+    fi
+  }
+  rm() { printf 'rm %s\n' "$*" >> "$log"; }
+  udevadm() { :; }
+  systemctl() { :; }
   main "$@"
 )
 
-default_log="$test_root/default-uninstall.log"
-run_uninstall_case "$default_log"
-grep -qx delete-fingerprints "$default_log"
-default_delete_line=$(grep -n '^delete-fingerprints$' "$default_log" | cut -d: -f1)
-default_remove_line=$(grep -n '^apt-get remove ' "$default_log" | cut -d: -f1)
-test "$default_delete_line" -lt "$default_remove_line"
-
-keep_log="$test_root/keep-uninstall.log"
-run_uninstall_case "$keep_log" --keep-fingerprints
-if grep -q '^delete-fingerprints$' "$keep_log"; then
-  printf '%s\n' 'The explicit retention option unexpectedly deleted fingerprints.' >&2
-  exit 1
-fi
-grep -q '^apt-get remove ' "$keep_log"
-
-delete_log="$test_root/delete-fingerprints.log"
-(
-  # shellcheck disable=SC2317
-  fprintd-delete() { :; }
-  getent() {
-    printf '%s\n' \
-      'root:x:0:0:root:/root:/bin/bash' \
-      'daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin' \
-      'test-user:x:1000:1000:test:/home/test:/bin/bash'
-  }
-  timeout() { printf 'timeout %s\n' "$*" >> "$delete_log"; return 1; }
-  systemctl() { printf 'systemctl %s\n' "$*" >> "$delete_log"; }
-  clear_fingerprint_data() { printf '%s\n' clear-store >> "$delete_log"; }
-  delete_enrolled_fingerprints
-)
-grep -q '^timeout 15 fprintd-delete root$' "$delete_log"
-grep -q '^timeout 15 fprintd-delete test-user$' "$delete_log"
-if grep -q 'fprintd-delete daemon' "$delete_log"; then
-  printf '%s\n' 'A system account was unexpectedly sent for biometric deletion.' >&2
-  exit 1
-fi
-stop_line=$(grep -n '^systemctl stop fprintd.service$' "$delete_log" | cut -d: -f1)
-clear_line=$(grep -n '^clear-store$' "$delete_log" | cut -d: -f1)
-test "$stop_line" -lt "$clear_line"
-
-stop_failure_log="$test_root/stop-failure.log"
-if (
-  # shellcheck disable=SC2317
-  command() { return 1; }
-  systemctl() { return 1; }
-  clear_fingerprint_data() { printf '%s\n' unsafe-clear >> "$stop_failure_log"; }
-  delete_enrolled_fingerprints
-); then
-  printf '%s\n' 'Template deletion continued after fprintd failed to stop.' >&2
-  exit 1
-fi
-test ! -e "$stop_failure_log"
-
-if (clear_fingerprint_test_data /tmp/not-a-goodix-recovery-root); then
-  printf '%s\n' 'The test-only deletion override accepted an unsafe path.' >&2
-  exit 1
-fi
+run_case default
+run_case legacy --keep-fingerprints
+run_case preview --dry-run
+for mode in default legacy; do
+  grep -q '^apt -y install libfprint-2-2/kali-rolling .*libfprint-2-tod1-goodix- libfprint-2-tod1-$' "$test_root/$mode.log"
+  grep -q "^rm -f $PIN_FILE$" "$test_root/$mode.log"
+done
+test "$(wc -l < "$test_root/preview.log")" -eq 1
+set +e
+run_case unsafe
+unsafe_status=$?
+run_case changed
+changed_status=$?
+run_case interrupted
+interrupted_status=$?
+set -e
+test "$unsafe_status" -ne 0
+test "$(wc -l < "$test_root/unsafe.log")" -eq 1
+test "$changed_status" -ne 0
+if grep -q '^apt -y ' "$test_root/changed.log"; then exit 1; fi
+test "$interrupted_status" -eq 100
+test "$(grep -c '^mark hold ' "$test_root/interrupted.log")" -eq 3
+if grep -q '^rm ' "$test_root/interrupted.log"; then exit 1; fi

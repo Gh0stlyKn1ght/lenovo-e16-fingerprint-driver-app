@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 import pwd
+import re
+import sys
 import stat
 # Required for fixed-argv status probes; no commands use a shell.
 import subprocess  # nosec B404
@@ -141,27 +143,28 @@ def runtime_paths_secure(
 def device_available(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> bool:
+    base = ["gdbus", "call", "--system", "--dest", "net.reactivated.Fprint",
+            "--object-path"]
+    options = dict(text=True, capture_output=True, check=False, timeout=5)
     try:
-        result = runner(
-            [
-                "gdbus",
-                "call",
-                "--system",
-                "--dest",
-                "net.reactivated.Fprint",
-                "--object-path",
-                "/net/reactivated/Fprint/Manager",
-                "--method",
-                "net.reactivated.Fprint.Manager.GetDevices",
-            ],
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=5,
+        devices = runner(
+            base + ["/net/reactivated/Fprint/Manager", "--method",
+                    "net.reactivated.Fprint.Manager.GetDevices"], **options
         )
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        # The CLI selects the default reader. Reject ambiguous device lists.
+        match = re.fullmatch(
+            r"\(\[objectpath '(/net/reactivated/Fprint/Device/[0-9]+)'\],\)",
+            devices.stdout.strip(),
+        )
+        if devices.returncode or not match:
+            return False
+        name = runner(
+            base + [match[1], "--method", "org.freedesktop.DBus.Properties.Get",
+                    "net.reactivated.Fprint.Device", "name"], **options
+        )
+        return name.returncode == 0 and name.stdout.strip() == "(<'Goodix Fingerprint Sensor 550A'>,)"
+    except (OSError, subprocess.TimeoutExpired):
         return False
-    return result.returncode == 0 and "objectpath '" in result.stdout
 
 
 def package_holds_active(
@@ -242,5 +245,13 @@ def state_summary(state: SystemState) -> str:
     if not state.apt_protected:
         return "Fingerprint package upgrade protection is missing; repair the driver"
     if not state.device_available:
-        return "Fingerprint packages are installed, but fprintd cannot expose the reader"
+        return "Fingerprint packages are installed, but fprintd cannot expose a single Goodix 550A. Disconnect other readers and retry"
     return "Fingerprint stack needs attention"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--check-device"]:
+        sys.exit("Usage: gui_backend.py --check-device")
+    if not reader_present() or not device_available():
+        sys.exit("Expected one Goodix Fingerprint Sensor 550A")
+    print("Goodix Fingerprint Sensor 550A detected")

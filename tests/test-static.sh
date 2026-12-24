@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 failed=0
-for file in "$ROOT"/*.sh "$ROOT"/lib/*.sh "$ROOT"/tests/*.sh; do
+for file in "$ROOT"/*.sh "$ROOT"/lib/*.sh "$ROOT"/tests/*.sh "$ROOT"/packaging/*.sh; do
   bash -n "$file" || failed=1
 done
 python3 -m unittest discover -s "$ROOT/tests" -p 'test_*.py' || failed=1
@@ -17,7 +17,7 @@ grep -q 'pam-auth-update' "$ROOT/README.md"
 grep -q 'encrypted before enrolling a fingerprint' "$ROOT/README.md"
 grep -q 'full disclosure' "$ROOT/README.md"
 grep -q 'proprietary, binary-only' "$ROOT/THIRD_PARTY_NOTICES.md"
-grep -q 'Uninstall deletes biometric templates' "$ROOT/docs/FULL-DISCLOSURE.md"
+grep -q 'Rollback retains enrolled fingerprints' "$ROOT/docs/FULL-DISCLOSURE.md"
 grep -q '/templates/' "$ROOT/.gitignore"
 grep -q '\*.fprint' "$ROOT/.gitignore"
 grep -q 'MODE="0600", GROUP="root"' "$ROOT/repair-power.sh"
@@ -31,11 +31,14 @@ grep -q 'apt-mark hold libfprint-2-2' "$ROOT/install.sh"
 grep -q 'chown root:root' "$ROOT/install.sh"
 grep -q 'chmod go-w' "$ROOT/install.sh"
 grep -q 'Installer state path must be a real directory' "$ROOT/install.sh"
-grep -q "trap 'rollback_on_error \$?' ERR" "$ROOT/uninstall.sh"
+grep -q "trap 'rollback_on_error \$?' EXIT" "$ROOT/uninstall.sh"
 grep -q 'hold_installed_managed_packages' "$ROOT/uninstall.sh"
-grep -q 'delete_enrolled_fingerprints' "$ROOT/uninstall.sh"
+if grep -Eq 'fprintd-delete|/var/lib/fprint|clear_fingerprint_data' "$ROOT/uninstall.sh" "$ROOT/lib/common.sh"; then
+  printf 'Rollback must never erase fingerprints.\n' >&2
+  exit 1
+fi
 grep -q -- '--keep-fingerprints' "$ROOT/uninstall.sh"
-grep -q 'clear_fingerprint_data' "$ROOT/uninstall.sh"
+grep -q -- '--no-remove' "$ROOT/install.sh"
 if grep -R -E 'uses:[[:space:]]+[^[:space:]]+@' "$ROOT/.github/workflows" \
   | grep -Ev '@[0-9a-f]{40}([[:space:]]|$)'; then
   printf 'GitHub Actions must be pinned to immutable commit SHAs.\n' >&2
@@ -52,7 +55,7 @@ fi
 grep -q 'runtime_paths_secure' "$ROOT/lib/gui_backend.py"
 grep -q 'package_holds_active' "$ROOT/lib/gui_backend.py"
 grep -q 'pin_file_current' "$ROOT/lib/gui_backend.py"
-grep -q 'net.reactivated.Fprint.Manager.GetDevices' "$ROOT/lib/common.sh"
+grep -q 'net.reactivated.Fprint.Manager.GetDevices' "$ROOT/lib/gui_backend.py"
 if grep -q 'fprintd-list' "$ROOT/install.sh" "$ROOT/lib/gui_backend.py"; then
   printf 'Enrollment listing must not be used for device discovery.\n' >&2
   failed=1

@@ -130,7 +130,7 @@ class GoodixWindow(Gtk.ApplicationWindow):
         outer.pack_start(log_frame, True, True, 0)
 
         note = Gtk.Label(
-            label="Password authentication remains enabled. PAM is never changed automatically.",
+            label="Keep password access available. Fingerprint login is configured separately.",
             xalign=0,
         )
         note.get_style_context().add_class("dim-label")
@@ -273,6 +273,8 @@ class GoodixWindow(Gtk.ApplicationWindow):
             self.cancel_button.set_sensitive(False)
 
     def on_window_delete(self, *_args) -> bool:
+        if self.busy and not self.cancellable:
+            return True
         if self.process is not None and self.process.poll() is None and self.cancellable:
             self.process.terminate()
         return False
@@ -281,7 +283,7 @@ class GoodixWindow(Gtk.ApplicationWindow):
         if not self.confirm(
             "Install or repair the Goodix driver?",
             "Verified Lenovo and Canonical packages will be installed or reinstalled. "
-            "The operation requires administrator authorization and will not enable PAM.",
+            "Administrator authorization is required. Package scripts may refresh PAM settings.",
         ):
             return
         self.run_command(
@@ -293,8 +295,8 @@ class GoodixWindow(Gtk.ApplicationWindow):
     def on_rollback(self, *_args) -> None:
         if not self.confirm(
             "Restore Kali fingerprint packages?",
-            "The proprietary driver, TOD stack, and all enrolled fingerprint "
-            "templates will be removed. This cannot be undone.",
+            "The proprietary driver and TOD stack will be removed. Enrolled prints "
+            "are retained but may be unavailable until the driver is reinstalled.",
             destructive=True,
         ):
             return

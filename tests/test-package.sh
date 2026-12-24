@@ -9,9 +9,10 @@ package="$output_dir/lenovo-e16-fingerprint-driver-app_0.1.0~test1_amd64.deb"
 
 [ "$(dpkg-deb -f "$package" Package)" = lenovo-e16-fingerprint-driver-app ]
 [ "$(dpkg-deb -f "$package" Architecture)" = amd64 ]
-dpkg-deb -f "$package" Depends | grep -qw pkexec
-dpkg-deb -f "$package" Depends | grep -qw libglib2.0-bin
-if dpkg-deb -f "$package" Depends | grep -qw policykit-1; then
+depends=$(dpkg-deb -f "$package" Depends)
+grep -qw pkexec <<< "$depends"
+grep -qw libglib2.0-bin <<< "$depends"
+if grep -qw policykit-1 <<< "$depends"; then
   printf 'Ubuntu-only policykit-1 dependency found in Kali package.\n' >&2
   exit 1
 fi
@@ -25,7 +26,7 @@ if grep -Eq '\.(deb|zip|fprint)$|/templates?/|/captures?/' "$package_listing"; t
   printf 'Forbidden artifact found in application package.\n' >&2
   exit 1
 fi
-sha256sum -c "$package.sha256" >/dev/null
+(cd "$output_dir" && sha256sum -c "$package.sha256" >/dev/null)
 
 first_hash=$(sha256sum "$package" | cut -d' ' -f1)
 OUTPUT_DIR="$output_dir/rebuilt" "$ROOT/packaging/build-deb.sh" 0.1.0~test1 >/dev/null

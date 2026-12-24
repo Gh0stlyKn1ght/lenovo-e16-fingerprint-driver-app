@@ -11,6 +11,12 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+# The Debian package owns the same helpers. Never overwrite or delete them.
+if dpkg-query -S "$APP_DIR/install.sh" >/dev/null 2>&1; then
+  printf 'Use APT to update or remove the installed Lenovo application package.\n' >&2
+  exit 1
+fi
+
 remove_legacy_user_launcher() {
   local caller_uid caller_home
   caller_uid=${SUDO_UID:-${PKEXEC_UID:-}}

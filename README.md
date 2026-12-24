@@ -76,8 +76,8 @@ This installer instead:
    This prevents the vendor driver from stalling partway through enrollment.
 7. The GUI uses PolicyKit for installation and restoration. Enrollment,
    verification, reset, and diagnostics run as the signed-in user.
-8. PAM remains untouched until the user has completed enrollment and
-   verification and chooses to enable it manually.
+8. Package scripts may refresh PAM configuration. The app does not select
+   fingerprint login. Enroll and verify before enabling login manually.
 
 ## Security model
 
@@ -87,7 +87,7 @@ The filesystem containing `/var/lib/fprint` and all swap devices **must be
 encrypted before enrolling a fingerprint**. LUKS full-disk encryption with
 encrypted swap satisfies this requirement. On an unencrypted system, an
 offline attacker may recover biometric templates or deleted-data remnants;
-file permissions and uninstall-time deletion do not prevent forensic recovery.
+file permissions and template deletion do not prevent forensic recovery.
 
 The application documents but does not enforce this requirement. Users who
 choose to enroll without disk encryption explicitly accept that residual risk.
@@ -128,7 +128,9 @@ Launch it from the repository for development or inspection:
 ./goodix-550a-gui
 ```
 
-Install a root-owned copy and add it to the application menu:
+Use one installation method. If APT owns the helpers, update the Debian
+package through APT. For a source-only installation, add the root-owned
+application to the menu with the following command:
 
 ```sh
 sudo ./install-desktop.sh
@@ -145,8 +147,8 @@ This does not remove the driver or enrolled fingerprints.
 
 The GUI uses the existing audited scripts for privileged operations. A normal
 PolicyKit authorization dialog appears when installing or restoring packages.
-Enrollment and verification run as the signed-in user. PAM configuration is
-never changed by the GUI.
+Enrollment and verification run as the signed-in user. Package scripts can
+refresh PAM configuration. Keep a working password.
 
 Current GUI requirements are Python 3, PyGObject, GTK 3, PolicyKit, and the
 standard `fprintd` command-line clients. These are present by default on the
@@ -206,12 +208,13 @@ sudo pam-auth-update
 Restore distribution packages:
 
 ```sh
+./uninstall.sh --dry-run
 sudo ./uninstall.sh
 ```
 
-Uninstall deletes all locally enrolled fingerprint templates by default. For a
-temporary repair where retaining them is intentional, use
-`sudo ./uninstall.sh --keep-fingerprints`.
+Restoration retains fingerprints. The legacy `--keep-fingerprints` flag still works. To remove
+your own records, choose **Reset enrolled prints** while the driver is
+working, before restoration. Other users must manage their own records.
 
 Repair an existing installation that stalls during enrollment:
 
@@ -233,11 +236,14 @@ redacted recent service log. It still requires manual review before sharing.
 
 ## Recovery
 
-The GUI's **Restore Kali packages** action and `uninstall.sh` both delete all
-enrolled templates, remove the proprietary module, TOD package pin, and power
-override, then reinstall Kali's distribution versions of libfprint and fprintd.
-The command-line-only `--keep-fingerprints` option must be given explicitly to
-retain templates during a temporary repair.
+The GUI and CLI simulate a single APT transaction that requests Kali Rolling's
+libfprint and removes the two TOD packages. Unexpected package removals block
+restoration. Keep the Kali Rolling repository enabled. The application stays
+installed. Retained prints may be unusable until the driver is reinstalled.
+
+Driver readiness requires USB `27c6:550a` and exactly one reader reported by
+fprintd as **Goodix Fingerprint Sensor 550A**. Disconnect other readers before
+enrollment, verification or reset.
 
 Always retain working password access. If a graphical session fails, recovery
 can be run from a TTY:
@@ -254,6 +260,7 @@ Run the local test suite:
 ```sh
 ./tests/test-static.sh
 ./tests/test-package.sh
+./tests/test-recovery.sh
 ```
 
 CI performs shell syntax and policy tests, recovery-safeguard tests, Python
@@ -267,8 +274,8 @@ weekly job verifies upstream hashes and reports stale TOD artifacts. The install
 Build the root-owned GUI package without bundling the proprietary driver:
 
 ```sh
-./packaging/build-deb.sh 0.1.0~beta1
-sha256sum -c dist/lenovo-e16-fingerprint-driver-app_0.1.0~beta1_amd64.deb.sha256
+./packaging/build-deb.sh 0.1.0~beta2
+(cd dist && sha256sum -c lenovo-e16-fingerprint-driver-app_0.1.0~beta2_amd64.deb.sha256)
 ```
 
 The resulting package contains only this project's open-source application and

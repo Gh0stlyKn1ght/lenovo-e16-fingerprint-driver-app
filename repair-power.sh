@@ -1,31 +1,44 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 set -euo pipefail
-
-RULE_FILE="/etc/udev/rules.d/99-goodix-550a-kali.rules"
-
-if [ "$(id -u)" -ne 0 ]; then
-  printf 'Run this command as root (for example: sudo %s).\n' "$0" >&2
-  exit 1
+if (( EUID == 0 )); then
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  if [[ ${BASH_SOURCE[0]} != /usr/libexec/goodix-550a/repair-power.sh ]]; then
+    echo 'Administrator actions require the installed Debian package.' >&2
+    exit 1
+  fi
 fi
 
+(( EUID == 0 )) || { echo 'Use the installed helper as administrator.' >&2; exit 1; }
+RULE_FILE=/etc/udev/rules.d/99-goodix-550a-kali.rules
 install -d -m 0755 /etc/udev/rules.d
-cat > "$RULE_FILE" <<'EOF'
-# Goodix 27c6:550a can stall mid-enrollment when runtime autosuspend engages.
-# This late rule overrides both 60-autosuspend.rules and Lenovo's TOD rule.
+temp=$(mktemp /etc/udev/rules.d/.goodix.XXXXXX)
+trap 'rm -f -- "$temp"' EXIT
+cat > "$temp" <<'RULES'
 ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="27c6", ATTR{idProduct}=="550a", TEST=="power/control", ATTR{power/control}="on", ENV{ID_AUTOSUSPEND}="0"
-ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="27c6", ATTR{idProduct}=="550a", MODE="0600", GROUP="root"
-EOF
-chmod 0644 "$RULE_FILE"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="27c6", ATTR{idProduct}=="550a", OWNER:="root", GROUP:="root", MODE:="0600", TAG-="uaccess"
+RULES
+chmod 0644 "$temp"
+mv -fT "$temp" "$RULE_FILE"
 udevadm control --reload-rules
-udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=27c6 --attr-match=idProduct=550a
+udevadm trigger --settle --action=change --subsystem-match=usb --attr-match=idVendor=27c6 --attr-match=idProduct=550a
 
+found=0
 for device in /sys/bus/usb/devices/*; do
   [ -r "$device/idVendor" ] || continue
   [ -r "$device/idProduct" ] || continue
-  [ "$(tr '[:upper:]' '[:lower:]' < "$device/idVendor")" = 27c6 ] || continue
-  [ "$(tr '[:upper:]' '[:lower:]' < "$device/idProduct")" = 550a ] || continue
-  printf 'on' > "$device/power/control"
+  vendor=$(< "$device/idVendor")
+  product=$(< "$device/idProduct")
+  [ "$vendor:$product" = 27c6:550a ] || continue
+  found=1
+  printf -v node '/dev/bus/usb/%03d/%03d' "$(< "$device/busnum")" "$(< "$device/devnum")"
+  if [[ ! -c "$node" || -L "$node" ]] ||
+     ! setfacl -b "$node" ||
+     [[ $(stat -c '%u:%g:%a' "$node") != 0:0:600 ]]; then
+    echo 'Cannot confirm root-only sensor access. Deauthorizing reader.' >&2
+    printf 0 > "$device/authorized"
+    exit 1
+  fi
+  printf on > "$device/power/control"
 done
-
-systemctl restart fprintd.service || true
-printf 'Goodix 27c6:550a autosuspend disabled.\n'
+[ "$found" = 1 ] || { echo 'No matching reader.' >&2; exit 1; }
+echo 'Root-only access verified. Autosuspend disabled.'

@@ -1,5 +1,12 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 set -euo pipefail
+if (( EUID == 0 )); then
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  if [[ ${BASH_SOURCE[0]} != /usr/libexec/goodix-550a/uninstall.sh ]]; then
+    echo 'Administrator actions require the installed Debian package.' >&2
+    exit 1
+  fi
+fi
 umask 077
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -65,6 +72,8 @@ main() {
     return 0
   fi
 
+  lock_transaction
+  pause_fprintd
   trap 'rollback_on_error $?' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
@@ -81,6 +90,7 @@ main() {
   udevadm control --reload-rules
   udevadm trigger --action=change --subsystem-match=usb \
     --attr-match=idVendor=27c6 --attr-match=idProduct=550a || true
+  resume_fprintd
   systemctl restart fprintd.service || warn 'Could not restart fprintd.'
   info 'Kali packages restored. No fingerprint deletion was requested.'
 }

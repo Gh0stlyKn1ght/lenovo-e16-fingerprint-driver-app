@@ -20,15 +20,14 @@ grep -q 'proprietary, binary-only' "$ROOT/THIRD_PARTY_NOTICES.md"
 grep -q 'Rollback retains enrolled fingerprints' "$ROOT/docs/FULL-DISCLOSURE.md"
 grep -q '/templates/' "$ROOT/.gitignore"
 grep -q '\*.fprint' "$ROOT/.gitignore"
-grep -q 'MODE="0600", GROUP="root"' "$ROOT/repair-power.sh"
+grep -q 'GROUP:="root", MODE:="0600"' "$ROOT/repair-power.sh"
 grep -q -- '--include-logs' "$ROOT/diagnose.sh"
-grep -q 'APP_DIR="/usr/libexec/goodix-550a"' "$ROOT/install-desktop.sh"
-grep -q 'install -o root -g root' "$ROOT/install-desktop.sh"
 test "$(grep -c -- '--build --root-owner-group' "$ROOT/install.sh")" -eq 3
 grep -q -- '--reinstall --allow-downgrades' "$ROOT/install.sh"
 grep -q -- '--allow-change-held-packages' "$ROOT/install.sh"
 grep -q 'apt-mark hold libfprint-2-2' "$ROOT/install.sh"
-grep -q 'chown root:root' "$ROOT/install.sh"
+test ! -e "$ROOT/install-desktop.sh"
+grep -q 'driver_guard.py" verify' "$ROOT/install.sh"
 grep -q 'chmod go-w' "$ROOT/install.sh"
 grep -q 'Installer state path must be a real directory' "$ROOT/install.sh"
 grep -q "trap 'rollback_on_error \$?' EXIT" "$ROOT/uninstall.sh"
@@ -76,4 +75,15 @@ if grep -R -nE 'curl[^\n]*\|[[:space:]]*(sudo|bash|sh)|wget[^\n]*\|[[:space:]]*(
   printf 'Unsafe pipe-to-shell pattern found.\n' >&2
   failed=1
 fi
+# Enforce service and device ordering around APT and byte verification.
+awk '
+  /^pause_fprintd$/ {stop=NR}
+  /^"\$ROOT\/repair-power.sh"/ {if (!first) first=NR; last=NR}
+  /driver_guard.py" prepare/ {prepare=NR}
+  /^apt-get install -y/ {apt=NR}
+  /driver_guard.py" verify/ {verify=NR}
+  /^resume_fprintd$/ {resume=NR}
+  END {exit !(stop && stop < first && first < prepare && prepare < apt &&
+              apt < verify && verify < last && last < resume)}
+' "$ROOT/install.sh"
 exit "$failed"

@@ -41,7 +41,7 @@ installation, the project:
    Kali;
 3. changes only the Debian dependency name from Ubuntu's `libgusb2` to Kali's
    time64 `libgusb2a` name;
-4. rebuilds packages with root ownership and removes group/other write access;
+4. removes the vendor plugdev grant, rebuilds packages with root ownership and removes group/other write access;
 5. simulates the complete APT transaction before changing the system.
 
 The locally rebuilt packages no longer have the same archive hash as the
@@ -62,9 +62,11 @@ Driver installation may:
 - install a root-only exact-device udev rule and disable runtime USB
   autosuspend for `27c6:550a`;
 - store rollback packages and state below `/var/lib/goodix-550a-kali`;
-- restart `fprintd.service`.
+- block fprintd activation until the module and rule pass byte comparisons,
+  quarantine unsafe legacy paths, then restart fprintd. A failure may keep
+  the service blocked across reboots until successful repair or restoration.
 
-The optional desktop installer copies reviewed helpers into the root-owned
+The verified application package installs helpers into the root-owned
 `/usr/libexec/goodix-550a` directory and installs an application launcher.
 PolicyKit authorization is required for driver installation and restoration.
 

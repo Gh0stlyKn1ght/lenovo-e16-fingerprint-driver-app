@@ -1,8 +1,15 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 set -euo pipefail
+if (( EUID == 0 )); then
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  if [[ ${BASH_SOURCE[0]} != /usr/libexec/goodix-550a/install.sh ]]; then
+    echo 'Administrator actions require the installed Debian package.' >&2
+    exit 1
+  fi
+fi
 umask 077
 
-ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
 load_manifest "$ROOT"
@@ -23,6 +30,8 @@ done
 
 if [ "$DRY_RUN" -ne 1 ]; then
   require_root
+  lock_transaction
+  for command in udevadm systemctl setfacl; do require_command "$command"; done
 fi
 for command in apt-get apt-mark curl dpkg dpkg-deb gdbus python3 sha256sum unzip readelf; do require_command "$command"; done
 [ "$(dpkg --print-architecture)" = amd64 ] || die 'The Lenovo driver is amd64-only.'
@@ -44,9 +53,9 @@ trap cleanup EXIT
 mkdir -p "$workdir/downloads" "$workdir/repack"
 
 info 'Downloading verified upstream artifacts.'
-download_verified "$LENOVO_URL" "$workdir/downloads/lenovo.zip" "$LENOVO_SHA256"
-download_verified "$TOD_URL" "$workdir/downloads/tod.deb" "$TOD_SHA256"
-download_verified "$LIBFPRINT_URL" "$workdir/downloads/libfprint.deb" "$LIBFPRINT_SHA256"
+download_verified "$LENOVO_URL" "$workdir/downloads/lenovo.zip" "$LENOVO_SHA256" "$LENOVO_SIZE"
+download_verified "$TOD_URL" "$workdir/downloads/tod.deb" "$TOD_SHA256" "$TOD_SIZE"
+download_verified "$LIBFPRINT_URL" "$workdir/downloads/libfprint.deb" "$LIBFPRINT_SHA256" "$LIBFPRINT_SIZE"
 unzip -q "$workdir/downloads/lenovo.zip" -d "$workdir/lenovo"
 
 # Lenovo wraps the Debian package in a second ZIP archive.
@@ -63,6 +72,16 @@ driver_deb=$(find "$workdir/lenovo" -type f -name '*.deb' -print -quit)
 # The Lenovo archive has historically carried desktop-user ownership and
 # group-writable modes.  Never install a root-loaded module with those modes.
 dpkg-deb -R "$driver_deb" "$workdir/repack/driver"
+# Eliminate the broad grant in the package itself, including first activation.
+rule=lib/udev/rules.d/60-libfprint-2-tod1-goodix.rules
+(
+  cd "$workdir/repack/driver"
+  sed -i '/^#/d; s/MODE="0660", GROUP="plugdev"/OWNER:="root", GROUP:="root", MODE:="0600"/' "$rule"
+  grep -Fq 'MODE:="0600"' "$rule" || die 'Unexpected vendor rule'
+  if grep -q plugdev "$rule"; then die 'Unsafe vendor rule'; fi
+  # Debian package bookkeeping only. Source authentication uses SHA-256.
+  md5sum "$rule" usr/lib/x86_64-linux-gnu/libfprint-2/tod-1/*.so > DEBIAN/md5sums
+)
 find "$workdir/repack/driver" \( -type f -o -type d \) -exec chmod go-w {} +
 dpkg-deb --build --root-owner-group "$workdir/repack/driver" "$workdir/driver-kali.deb" >/dev/null
 driver_deb="$workdir/driver-kali.deb"
@@ -96,6 +115,11 @@ if [ "$DRY_RUN" -eq 1 ]; then
   info 'Dry run passed. No packages or configuration were changed.'
   exit 0
 fi
+
+pause_fprintd
+warn 'Fingerprint service paused until verified installation or successful rollback.'
+"$ROOT/repair-power.sh"
+python3 -I "$ROOT/lib/driver_guard.py" prepare
 
 for state_path in "$STATE_DIR" "$STATE_DIR/packages"; do
   if { [ -e "$state_path" ] || [ -L "$state_path" ]; } \
@@ -136,24 +160,11 @@ apt-get install -y --no-remove --reinstall --allow-downgrades --allow-change-hel
   "$workdir/tod-kali.deb" "$workdir/libfprint-kali.deb" "$driver_deb" \
   fprintd libpam-fprintd
 
-# dpkg does not always replace ownership on pre-existing shared directories.
-# Secure every path from which root-run fprintd loads the proprietary module.
-driver_root=/usr/lib/x86_64-linux-gnu/libfprint-2
-driver_dir="$driver_root/tod-1"
-driver_file="$driver_dir/libfprint-tod-goodix-550a-${LENOVO_VERSION}.so"
-driver_rule=/lib/udev/rules.d/60-libfprint-2-tod1-goodix.rules
-for path in "$driver_root" "$driver_dir" "$driver_file" "$driver_rule"; do
-  [ -e "$path" ] || die "Installed driver path is missing: $path"
-  [ ! -L "$path" ] || die "Installed driver path must not be a symbolic link: $path"
-  chown root:root "$path"
-  chmod go-w "$path"
-done
-
+python3 -I "$ROOT/lib/driver_guard.py" verify "$workdir/repack/driver"
 apt-mark hold libfprint-2-2 libfprint-2-tod1 libfprint-2-tod1-goodix >/dev/null
 
-udevadm control --reload-rules
-udevadm trigger --subsystem-match=usb --attr-match=idVendor=27c6 --attr-match=idProduct=550a || true
 "$ROOT/repair-power.sh"
+resume_fprintd
 systemctl restart fprintd.service
 
 if ! fprint_device_available "$ROOT" > "$STATE_DIR/device-test.log" 2>&1; then

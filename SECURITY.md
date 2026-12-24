@@ -56,15 +56,17 @@ Adding a Git remote does not upload anything; only an explicit push does.
 
 - Hash verification proves that an artifact matches the reviewed manifest; it
   does not make the proprietary Goodix module auditable or harmless.
-- The first source installation is executed from the checked-out repository.
-  Inspect it immediately before authorizing `sudo` or PolicyKit, keep the
-  checkout writable only by its owner, and do not run it from a shared folder.
-  `sudo ./install-desktop.sh` then installs the persistent GUI and privileged
-  helpers below `/usr/libexec/goodix-550a` as `root:root`; the application menu
-  never launches privileged helpers from the checkout.
+- Administrative operations require the installed package. Verify the staged
+  package against an independent trusted build digest before installation.
+  Never authorize scripts in a user-writable checkout.
+- Download size limits, timeouts and exact SHA-256 checks apply before unpacking.
+- During repair a persistent systemd condition blocks fprintd activation. The
+  installer quarantines unsafe legacy paths and verifies installed payloads
+  before releasing the service. Interrupted repairs require password login
+  and a successful retry or rollback.
 - The foreign TOD stack requires periodic review against newer Canonical and
   Kali packages. Pinned versions reduce accidental ABI breakage but also mean
   security and maintenance updates are not inherited automatically.
-- Lenovo's packaged udev rule grants `plugdev` access. This project's later
-  exact-device rule resets the node to `root:root` mode `0600`; removing the
-  project rule restores Lenovo's broader default.
+- The rebuilt vendor rule removes the plugdev grant. A root-only rule is
+  installed before APT runs. The helper checks device ownership and mode,
+  clears extended ACLs and attempts to deauthorize an unsafe sensor.

@@ -3,9 +3,9 @@
 PROJECT_NAME="goodix-550a-kali"
 # These are consumed by scripts that source this library.
 # shellcheck disable=SC2034
-STATE_DIR="${GOODIX_STATE_DIR:-/var/lib/${PROJECT_NAME}}"
+STATE_DIR="/var/lib/$PROJECT_NAME"
 # shellcheck disable=SC2034
-PIN_FILE="${GOODIX_PIN_FILE:-/etc/apt/preferences.d/${PROJECT_NAME}}"
+PIN_FILE="/etc/apt/preferences.d/$PROJECT_NAME"
 TARGET_USB_ID="27c6:550a"
 MANAGED_PACKAGES=(libfprint-2-2 libfprint-2-tod1 libfprint-2-tod1-goodix)
 
@@ -18,7 +18,7 @@ require_command() {
 }
 
 require_root() {
-  [ "$(id -u)" -eq 0 ] || die "Run this command as root (for example: sudo $0)."
+  [ "$(id -u)" -eq 0 ] || die "Use the installed administrator helper."
 }
 
 invoking_user() {
@@ -38,35 +38,59 @@ invoking_user() {
 
 load_manifest() {
   local root=$1
-  # shellcheck disable=SC1091
-  . "$root/manifests/releases.conf"
+  local line key value
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    key=${line%%=*}
+    value=${line#*=}
+    [[ $key =~ ^(LENOVO|TOD|LIBFPRINT)_(VERSION|SIZE|URL|SHA256)$ ]] || die 'Invalid manifest key'
+    value=${value#\"}
+    value=${value%\"}
+    case "$key" in
+      *_SIZE) [[ $value =~ ^[1-9][0-9]{0,6}$ ]] || die 'Invalid byte limit' ;;
+      *_VERSION) [[ $value =~ ^[a-zA-Z0-9.:+~-]+$ ]] || die 'Invalid version' ;;
+      *_URL) [[ $value =~ ^https://(download\.lenovo\.com|archive\.ubuntu\.com)/ ]] || die 'Invalid URL' ;;
+      *_SHA256) [[ $value =~ ^[0-9a-f]{64}$ ]] || die 'Invalid hash' ;;
+    esac
+    printf -v "$key" '%s' "$value"
+  done < "$root/manifests/releases.conf"
 }
 
+bounded_download() (
+  local url=$1 output=$2 size=$3
+  # Independent file ceiling even when a response omits Content-Length.
+  ulimit -c 0 || exit 1
+  ulimit -f "$(((size + 1023) / 1024))" || exit 1
+  curl -q --fail --location --proto '=https' --tlsv1.2 --retry 2 \
+    --connect-timeout 10 --max-time 90 --retry-max-time 120 \
+    --speed-limit 1024 --speed-time 20 --max-filesize "$size" \
+    --output "$output" "$url"
+)
+
 download_verified() {
-  local url=$1 output=$2 expected=$3 actual
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
-    --output "$output.part" "$url"
-  actual=$(sha256sum "$output.part" | awk '{print $1}')
-  [ "$actual" = "$expected" ] || {
-    rm -f "$output.part"
-    die "Checksum mismatch for $url (expected $expected, got $actual)."
-  }
-  mv "$output.part" "$output"
+  local url=$1 output=$2 expected=$3 size=$4
+  if ! bounded_download "$url" "$output.part" "$size" ||
+     [ "$(stat -c %s "$output.part")" != "$size" ] ||
+     ! sha256sum --check --status <<< "$expected  $output.part" ||
+     ! mv -fT "$output.part" "$output"; then
+    rm -f -- "$output.part"
+    die "Download, length or checksum check failed for $url"
+  fi
 }
 
 write_pin_file() {
-  local libfprint_version=$1 tod_version=$2 driver_version=$3 pin_dir pin_temp
+  local core_ver=$1 tod_ver=$2 driver_version=$3 pin_dir pin_temp
   pin_dir=$(dirname -- "$PIN_FILE")
   [ ! -L "$PIN_FILE" ] || die "APT pin must not be a symbolic link: $PIN_FILE"
   install -d -m 0755 "$pin_dir"
   pin_temp=$(mktemp "$pin_dir/.${PROJECT_NAME}.XXXXXX")
   if ! cat > "$pin_temp" <<EOF
 Package: libfprint-2-2
-Pin: version $libfprint_version
+Pin: version $core_ver
 Pin-Priority: 1001
 
 Package: libfprint-2-tod1
-Pin: version $tod_version
+Pin: version $tod_ver
 Pin-Priority: 1001
 
 Package: libfprint-2-tod1-goodix
@@ -130,4 +154,31 @@ is_supported_os() {
 
 has_kali_time64_gusb() {
   dpkg-query -W -f='${db:Status-Status}' libgusb2a 2>/dev/null | grep -qx installed
+}
+
+# A persistent condition also blocks D-Bus reactivation after an interruption.
+SERVICE_GUARD=/etc/systemd/system/fprintd.service.d/99-goodix-install.conf
+pause_fprintd() {
+  local temp state
+  install -d -m 0755 "${SERVICE_GUARD%/*}"
+  temp=$(mktemp "${SERVICE_GUARD%/*}/.goodix.XXXXXX")
+  printf '[Unit]\nConditionPathExists=!%s\n' "$SERVICE_GUARD" > "$temp"
+  chmod 0644 "$temp"
+  mv -fT "$temp" "$SERVICE_GUARD"
+  systemctl daemon-reload
+  if [ "$(systemctl show -p LoadState --value fprintd.service)" != not-found ]; then
+    systemctl stop fprintd.service
+    state=$(systemctl show -p ActiveState --value fprintd.service)
+    [ "$state" = inactive ] || die 'Could not stop fprintd safely.'
+  fi
+}
+
+resume_fprintd() {
+  rm -f -- "$SERVICE_GUARD"
+  systemctl daemon-reload
+}
+
+lock_transaction() {
+  exec 9>/run/goodix-550a-kali.lock
+  flock -n 9 || die 'Another fingerprint package operation is in progress.'
 }

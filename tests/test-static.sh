@@ -29,7 +29,7 @@ grep -q 'apt-mark hold libfprint-2-2' "$ROOT/install.sh"
 test ! -e "$ROOT/install-desktop.sh"
 grep -q 'driver_guard.py" verify' "$ROOT/install.sh"
 grep -q 'chmod go-w' "$ROOT/install.sh"
-grep -q 'Installer state path must be a real directory' "$ROOT/install.sh"
+grep -q '^prepare_state ' "$ROOT/install.sh"
 grep -q "trap 'rollback_on_error \$?' EXIT" "$ROOT/uninstall.sh"
 grep -q 'hold_installed_managed_packages' "$ROOT/uninstall.sh"
 if grep -Eq 'fprintd-delete|/var/lib/fprint|clear_fingerprint_data' "$ROOT/uninstall.sh" "$ROOT/lib/common.sh"; then
@@ -82,8 +82,9 @@ awk '
   /driver_guard.py" prepare/ {prepare=NR}
   /^apt-get install -y/ {apt=NR}
   /driver_guard.py" verify/ {verify=NR}
+  /^require_fresh_boot$/ {boot=NR}
   /^resume_fprintd$/ {resume=NR}
-  END {exit !(stop && stop < first && first < prepare && prepare < apt &&
-              apt < verify && verify < last && last < resume)}
+  END {exit !(stop && stop < prepare && prepare < first && first < apt &&
+              apt < verify && verify < last && last < boot && boot < resume)}
 ' "$ROOT/install.sh"
 exit "$failed"

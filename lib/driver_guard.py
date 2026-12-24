@@ -46,8 +46,34 @@ def check_tree(root, prepare, uid=0, gid=0):
         raise PermissionError("Additional TOD entries require administrator review")
 
 
+def prepare_state(root, uid=0, gid=0):
+    """Never repair permissions in place on an inherited, untrusted tree."""
+    def safe(directory):
+        if not trusted(directory, True, uid, gid) or directory.stat().st_mode & 0o077:
+            return False
+        for entry in directory.iterdir():
+            if directory == root and entry.name == "packages":
+                if not safe(entry):
+                    return False
+            elif not trusted(entry, False, uid, gid):
+                return False
+        return True
+
+    if os.path.lexists(root) and not safe(root):
+        quarantine = Path(tempfile.mkdtemp(prefix=".goodix-state-", dir=root.parent))
+        root.rename(quarantine / root.name)
+        print(f"Unsafe old state isolated in {quarantine}", file=sys.stderr)
+    root.mkdir(mode=0o700, exist_ok=True)
+    (root / "packages").mkdir(mode=0o700, exist_ok=True)
+
+
 def main():
     action = sys.argv[1]
+    if action == "state":
+        state = Path("/var/lib/goodix-550a-kali")
+        check_parents(state)
+        prepare_state(state)
+        return
     root = BASE / "libfprint-2"
     check_parents(root)
     check_parents(RULE)

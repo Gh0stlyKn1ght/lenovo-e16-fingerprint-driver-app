@@ -9,6 +9,22 @@ if (( EUID == 0 )); then
 fi
 
 (( EUID == 0 )) || { echo 'Use the installed helper as administrator.' >&2; exit 1; }
+# Mark any already-exposed device before tightening access. A permissions
+# change alone cannot invalidate previously opened USB file descriptors.
+reader_node() {
+  [ -r "$device/idVendor" ] || return 1
+  [ -r "$device/idProduct" ] || return 1
+  vendor=$(< "$device/idVendor")
+  product=$(< "$device/idProduct")
+  [ "$vendor:$product" = 27c6:550a ] || return 1
+  printf -v node '/dev/bus/usb/%03d/%03d' "$(< "$device/busnum")" "$(< "$device/devnum")"
+}
+for device in /sys/bus/usb/devices/*; do
+  reader_node || continue
+  if [[ $(stat -c '%u:%g:%a' "$node") != 0:0:600 ]]; then
+    touch /run/goodix-550a-reboot-required
+  fi
+done
 RULE_FILE=/etc/udev/rules.d/99-goodix-550a-kali.rules
 install -d -m 0755 /etc/udev/rules.d
 temp=$(mktemp /etc/udev/rules.d/.goodix.XXXXXX)
@@ -24,13 +40,8 @@ udevadm trigger --settle --action=change --subsystem-match=usb --attr-match=idVe
 
 found=0
 for device in /sys/bus/usb/devices/*; do
-  [ -r "$device/idVendor" ] || continue
-  [ -r "$device/idProduct" ] || continue
-  vendor=$(< "$device/idVendor")
-  product=$(< "$device/idProduct")
-  [ "$vendor:$product" = 27c6:550a ] || continue
+  reader_node || continue
   found=1
-  printf -v node '/dev/bus/usb/%03d/%03d' "$(< "$device/busnum")" "$(< "$device/devnum")"
   if [[ ! -c "$node" || -L "$node" ]] ||
      ! setfacl -b "$node" ||
      [[ $(stat -c '%u:%g:%a' "$node") != 0:0:600 ]]; then
@@ -42,3 +53,6 @@ for device in /sys/bus/usb/devices/*; do
 done
 [ "$found" = 1 ] || { echo 'No matching reader.' >&2; exit 1; }
 echo 'Root-only access verified. Autosuspend disabled.'
+if [ -e /run/goodix-550a-reboot-required ]; then
+  echo 'Reboot required to revoke old USB access. Then rerun the installed installer.' >&2
+fi

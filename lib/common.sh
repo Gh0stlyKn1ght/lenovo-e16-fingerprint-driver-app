@@ -182,3 +182,26 @@ lock_transaction() {
   exec 9>/run/goodix-550a-kali.lock
   flock -n 9 || die 'Another fingerprint package operation is in progress.'
 }
+
+prepare_state() {
+  python3 -I "$1/lib/driver_guard.py" state
+}
+
+# mktemp creates a private, exclusive inode in the validated destination.
+publish_state() {
+  local source=$1 destination=$2 temp
+  temp=$(mktemp "${destination%/*}/.goodix.XXXXXX") || return 1
+  if ! cat -- "$source" > "$temp" || ! mv -fT -- "$temp" "$destination"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+}
+
+# USB permissions cannot revoke a descriptor opened before lockdown.
+# /run is cleared by reboot. Keep the persistent service guard until retry.
+REBOOT_MARKER=/run/goodix-550a-reboot-required
+require_fresh_boot() {
+  if [ -e "$REBOOT_MARKER" ]; then
+    die 'Legacy USB access was revoked. Reboot and rerun the installed installer before using fingerprints.'
+  fi
+}

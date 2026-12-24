@@ -118,26 +118,23 @@ fi
 
 pause_fprintd
 warn 'Fingerprint service paused until verified installation or successful rollback.'
-"$ROOT/repair-power.sh"
 python3 -I "$ROOT/lib/driver_guard.py" prepare
+vendor_rule=/usr/lib/udev/rules.d/60-libfprint-2-tod1-goodix.rules
+if [ -e "$vendor_rule" ] && ! cmp -s "$vendor_rule" "$workdir/repack/driver/$rule"; then
+  touch "$REBOOT_MARKER"
+fi
+"$ROOT/repair-power.sh"
 
-for state_path in "$STATE_DIR" "$STATE_DIR/packages"; do
-  if { [ -e "$state_path" ] || [ -L "$state_path" ]; } \
-    && { [ ! -d "$state_path" ] || [ -L "$state_path" ]; }; then
-    die "Installer state path must be a real directory: $state_path"
-  fi
+prepare_state "$ROOT"
+dpkg-query -W -f='${binary:Package}\t${Version}\n' > "$workdir/packages-before.tsv"
+publish_state "$workdir/packages-before.tsv" "$STATE_DIR/packages-before.tsv"
+for package in tod-kali.deb libfprint-kali.deb driver-kali.deb; do
+  publish_state "$workdir/$package" "$STATE_DIR/packages/$package"
 done
-install -d -o root -g root -m 0700 "$STATE_DIR" "$STATE_DIR/packages"
-chmod 0700 "$STATE_DIR"
-dpkg-query -W -f='${binary:Package}\t${Version}\n' > "$STATE_DIR/packages-before.tsv"
-cp "$workdir/tod-kali.deb" "$workdir/libfprint-kali.deb" "$driver_deb" "$STATE_DIR/packages/"
-# PIN_FILE is project-specific and managed exclusively by this installer.
-# Remove backups created by older releases so uninstall cannot restore a stale pin.
-rm -f "$STATE_DIR/preferences.backup"
 if [ ! -f "$STATE_DIR/holds-before.txt" ]; then
   prior_holds=$(apt-mark showhold)
-  awk '/^(libfprint-2-2|libfprint-2-tod1|libfprint-2-tod1-goodix)$/' <<< "$prior_holds" > "$STATE_DIR/holds.tmp"
-  mv -fT "$STATE_DIR/holds.tmp" "$STATE_DIR/holds-before.txt"
+  awk '/^(libfprint-2-2|libfprint-2-tod1|libfprint-2-tod1-goodix)$/' <<< "$prior_holds" > "$workdir/holds.txt"
+  publish_state "$workdir/holds.txt" "$STATE_DIR/holds-before.txt"
 fi
 
 installation_failed() {
@@ -164,13 +161,20 @@ python3 -I "$ROOT/lib/driver_guard.py" verify "$workdir/repack/driver"
 apt-mark hold libfprint-2-2 libfprint-2-tod1 libfprint-2-tod1-goodix >/dev/null
 
 "$ROOT/repair-power.sh"
+if [ -e "$REBOOT_MARKER" ]; then
+  # The verified packages and holds are in place. Only activation is deferred.
+  trap - INT TERM HUP
+  trap cleanup EXIT
+fi
+require_fresh_boot
 resume_fprintd
 systemctl restart fprintd.service
 
-if ! fprint_device_available "$ROOT" > "$STATE_DIR/device-test.log" 2>&1; then
+if ! fprint_device_available "$ROOT" > "$workdir/device-test.log" 2>&1; then
+  publish_state "$workdir/device-test.log" "$STATE_DIR/device-test.log"
   die 'Driver installed, but fprintd did not expose a single Goodix 550A. Disconnect other readers and retry.'
 fi
-chmod 0600 "$STATE_DIR"/*.log "$STATE_DIR"/*.tsv 2>/dev/null || true
+publish_state "$workdir/device-test.log" "$STATE_DIR/device-test.log"
 trap - EXIT INT TERM HUP
 trap cleanup EXIT
 

@@ -73,6 +73,7 @@ main() {
   fi
 
   lock_transaction
+  prepare_state "$ROOT"
   pause_fprintd
   trap 'rollback_on_error $?' EXIT
   trap 'exit 130' INT

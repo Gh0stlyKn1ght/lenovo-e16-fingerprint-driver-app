@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lib.driver_guard import MODULE, check_tree
+from lib.driver_guard import MODULE, check_tree, prepare_state
 
 
 class GuardTests(unittest.TestCase):
@@ -49,3 +49,24 @@ class GuardTests(unittest.TestCase):
         self.module.chmod(0o666)
         with self.assertRaises(PermissionError):
             self.check()
+
+    def test_legacy_state_links_quarantined(self):
+        state = self.root.parent / "state"
+        canary = self.root.parent / "canary"
+        canary.write_text("unchanged")
+        prepare_state(state, os.getuid(), os.getgid())
+        for leaf in ("packages-before.tsv", "device-test.log", "holds-before.txt",
+                     "packages/driver-kali.deb"):
+            (state / leaf).symlink_to(canary)
+            prepare_state(state, os.getuid(), os.getgid())
+            self.assertFalse((state / leaf).exists())
+        self.assertEqual(canary.read_text(), "unchanged")
+
+    def test_safe_state_preserves_original_holds(self):
+        state = self.root.parent / "state"
+        prepare_state(state, os.getuid(), os.getgid())
+        holds = state / "holds-before.txt"
+        holds.write_text("libfprint-2-2")
+        holds.chmod(0o600)
+        prepare_state(state, os.getuid(), os.getgid())
+        self.assertEqual(holds.read_text(), "libfprint-2-2")

@@ -75,6 +75,7 @@ run_case() (
   shift
   require_root() { :; }
   lock_transaction() { :; }
+  prepare_state() { :; }
   pause_fprintd() { :; }
   resume_fprintd() { :; }
   require_command() { :; }
@@ -139,3 +140,19 @@ for failure in oversized truncated wrong_hash; do
   test ! -e "$download.part"
   test "$(< "$download")" = original
 done
+
+
+# Publishing replaces the leaf without modifying its old target.
+echo unchanged > "$test_root/canary"
+ln -s "$test_root/canary" "$test_root/state-file"
+echo replacement > "$test_root/bytes"
+publish_state "$test_root/bytes" "$test_root/state-file"
+test "$(< "$test_root/canary")" = unchanged
+test ! -L "$test_root/state-file"
+cmp "$test_root/bytes" "$test_root/state-file"
+
+REBOOT_MARKER="$test_root/reboot-required"
+touch "$REBOOT_MARKER"
+if (require_fresh_boot); then exit 1; fi
+rm "$REBOOT_MARKER"
+require_fresh_boot

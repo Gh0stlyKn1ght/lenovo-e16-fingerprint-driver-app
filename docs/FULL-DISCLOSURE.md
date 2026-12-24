@@ -98,6 +98,12 @@ biometric data. To request deletion for your account, use **Reset enrolled
 prints** before restoring Kali packages. A successful client command cannot
 guarantee forensic erasure from hardware, snapshots, SSDs or backups.
 
+Legacy device access can outlive a permissions change. When upgrading the
+old rule or detecting broad node permissions, activation stays blocked until
+a reboot and a successful installer retry. No automatic reboot is performed.
+Unsafe legacy state is quarantined under /var/lib. Recovery cannot restore
+previous holds from quarantined state.
+
 ## Recovery and failure limits
 
 The installer records prior package state, writes exact pins before package

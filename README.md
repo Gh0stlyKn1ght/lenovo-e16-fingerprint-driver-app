@@ -246,6 +246,10 @@ Driver readiness requires USB `27c6:550a` and exactly one reader reported by
 fprintd as **Goodix Fingerprint Sensor 550A**. Disconnect other readers before
 enrollment, verification or reset.
 
+Upgrading a legacy USB rule requires one reboot to revoke existing raw sensor
+handles. After the reboot, rerun the installed installer to verify and resume
+the driver. The application never reboots the computer automatically.
+
 The installer pauses fprintd with a persistent systemd condition. If a
 transaction fails, use password login and retry the installed helper or
 restore Kali packages. Unsafe legacy entries move to private
